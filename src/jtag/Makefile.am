@@ -28,6 +28,8 @@ include %D%/drivers/Makefile.am
 	%D%/jtag.h \
 	%D%/swd.h \
 	%D%/swim.h \
-	%D%/tcl.h
+	%D%/tcl.h \
+	%D%/oc_uart.c \
+	%D%/oc_uart.h
 
 STARTUP_TCL_SRCS += %D%/startup.tcl

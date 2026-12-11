@@ -19,6 +19,8 @@
 
 #include <stdio.h>
 #include <termios.h>
+#include <sys/ioctl.h>
+#include <string.h>
 #include <helper/log.h>
 #include <target/target.h>
 #include <target/target_type.h>
@@ -61,6 +63,9 @@ static const struct {
         {  13,  "a3", 0 },
         {  14,  "a4", 0 },
         {  15,  "a5", 0 },
+#ifdef RV32E // half register set
+	{  16,  "pc", 0 },
+#else // full register set
         {  16,  "a6", 0 },
         {  17,  "a7", 0 },
         {  18,  "s2", 0 },
@@ -78,6 +83,7 @@ static const struct {
         {  30,  "t5", 0 },
         {  31,  "t6", 0 },
 	{  32,  "pc", 0 },
+#endif
 };
 
 #define OC_RISCV_COMMON_MAGIC	0x53544D38U
@@ -114,6 +120,8 @@ struct oc_riscv_common {
 	FILE * uart;
 	char dbgbuf[WRITEOUTSIZE];
 	int dbgindex;
+	int cores;
+	int chain_pos;
 
 	/* register cache to processor synchronization */
 	int (*read_core_reg)(struct target *target, unsigned int num);
@@ -143,6 +151,17 @@ struct oc_riscv_common {
 			 (((offset) & 0x0007FE) << 20))
 
 #define TERMSPEED 4000000
+
+#define ADDRLEN(string) (uint8_t*)(string), strlen(string)
+
+static int check_read(FILE* file)
+{
+	int buffer, result;
+	result=ioctl(fileno(file), FIONREAD, &buffer);
+	if(result<0)
+		LOG_ERROR("check read error: %s", strerror(errno));
+	return buffer;
+}
 
 static int oc_riscv_adapter_speed(struct target *target, int speed)
 {
@@ -181,6 +200,11 @@ static void oc_riscv_write_byte(struct target *target, uint8_t byte)
 		oc_riscv->dbgbuf[oc_riscv->dbgindex++] = byte;
 	else
 		LOG_ERROR("dbgindex overflow");
+}
+static void oc_riscv_write_bytes(struct target *target, uint8_t* bytes, int len)
+{
+	for(int i=0; i<len; i++)
+		oc_riscv_write_byte(target, bytes[i]);
 }
 static void oc_riscv_writeout(struct target *target)
 {
@@ -462,17 +486,17 @@ static int oc_riscv_init(struct command_context *cmd_ctx, struct target *target)
 
 static int oc_riscv_devicename(struct target *target)
 {
-        char devicename[9];
+        char devicename[10];
 	
 	target->state = TARGET_UNKNOWN;
 	
-	oc_riscv_write_byte(target, 'I');
+	oc_riscv_write_bytes(target, ADDRLEN("I........"));
 	oc_riscv_writeout(target);
-	devicename[8]=0;
-	oc_riscv_readin(target, (uint8_t*)devicename, 8);
-	LOG_DEBUG("Read Devicename = %s", devicename);
+	devicename[9]=0;
+	oc_riscv_readin(target, (uint8_t*)devicename, 9);
+	LOG_DEBUG("Read Devicename = %s", devicename+1);
 	
-	if(!strncmp(devicename, "1¢RISCV", 8))
+	if(!strncmp(devicename+1, "1¢RISCV", 8))
 		return ERROR_OK;
 	else
 		return ERROR_TARGET_FAILURE;
@@ -802,6 +826,35 @@ static int oc_riscv_step(struct target *target, bool current,
 	return result;
 }
 
+static int oc_riscv_enum(struct target *target, uint16_t u)
+{
+	uint8_t enums[4];
+
+	enums[1] = '!';
+	*(uint16_t*)(enums+2) = u;
+
+	oc_riscv_write_bytes(target, enums+1, 3);
+	oc_riscv_writeout(target);
+
+	return ERROR_OK;
+}
+static int oc_riscv_enum_all(struct target *target)
+{
+	struct oc_riscv_common *oc_riscv = target_to_oc_riscv(target);
+	size_t len;
+
+	for(int i=0; i<0x10000; i++) {
+		oc_riscv_enum(target, i);
+		len=check_read(oc_riscv->uart);
+		if(len > 0) {
+			uint8_t buffer[len+2];
+			oc_riscv_readin(target, buffer+1, len);
+			return *(uint16_t*)(buffer+2);
+		}
+	}
+	return 0;
+}
+
 static int oc_riscv_examine(struct target *target)
 {
 	/* get pointers to arch-specific information */
@@ -813,6 +866,7 @@ static int oc_riscv_examine(struct target *target)
 		LOG_DEBUG("Open Target");
 		oc_riscv_open_target(target);
 	}
+	oc_riscv->cores = oc_riscv_enum_all(target);
 	int retval = oc_riscv_devicename(target);
 	if(retval == ERROR_OK)
 		target_set_examined(target);
@@ -845,6 +899,24 @@ static int oc_riscv_jim_configure(struct target *target, struct jim_getopt_info 
 
 		oc_riscv->uart_id = (int)w;
 		LOG_DEBUG("uart=/dev/ttyUSB%d" PRIx32, oc_riscv->uart_id);
+		return JIM_OK;
+	}
+	if (!strcmp(arg, "-chain-position")) {
+		e = jim_getopt_string(goi, &arg, NULL);
+		if (e != JIM_OK)
+			return e;
+
+		if (goi->argc == 0) {
+			Jim_WrongNumArgs(goi->interp, goi->argc, goi->argv,
+					"-chain-position ?chain-id? ...");
+			return JIM_ERR;
+		}
+
+		e = jim_getopt_wide(goi, &w);
+		if (e != JIM_OK)
+			return e;
+
+		oc_riscv->chain_pos = (int)w;
 		return JIM_OK;
 	}
 	return JIM_CONTINUE;

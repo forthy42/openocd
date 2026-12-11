@@ -372,6 +372,9 @@ struct adapter_driver {
 
 	/* SWIM APIs */
 	const struct swim_driver *swim_ops;
+  
+	/* Low-level OC UART APIs */
+	const struct oc_uart_driver *oc_uart_ops;
 };
 
 int adapter_resets(int assert_trst, int assert_srst);
@@ -409,6 +412,7 @@ extern struct adapter_driver jtag_vpi_adapter_driver;
 extern struct adapter_driver kitprog_adapter_driver;
 extern struct adapter_driver linuxgpiod_adapter_driver;
 extern struct adapter_driver linuxspidev_adapter_driver;
+extern struct adapter_driver oc_uart_adapter_driver;
 extern struct adapter_driver opendous_adapter_driver;
 extern struct adapter_driver openjtag_adapter_driver;
 extern struct adapter_driver osbdm_adapter_driver;
