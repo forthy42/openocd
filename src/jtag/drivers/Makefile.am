@@ -162,6 +162,9 @@ endif
 if HLADAPTER_NULINK
 DRIVERFILES += %D%/nulink_usb.c
 endif
+if OC_UART
+DRIVERFILES += %D%/oc_uart_driver.c
+endif
 if RSHIM
 DRIVERFILES += %D%/rshim.c
 endif

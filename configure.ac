@@ -186,6 +186,9 @@ m4_define([XVC_ADAPTERS],
 m4_define([SERIAL_PORT_ADAPTERS],
 	[[[buspirate], [Bus Pirate], [BUS_PIRATE]]])
 
+m4_define([UART_ADAPTERS],
+	[[[oc_uart], [OC Uart Adapter], [OC_UART]]])
+
 m4_define([PARALLEL_PORT_ADAPTER],
 	[[[parport], [PC Parallel Port], [PARPORT]]])
 
@@ -296,6 +299,7 @@ AC_ARG_ADAPTERS([
   REMOTE_BITBANG_ADAPTER,
   LINUXSPIDEV_ADAPTER,
   SERIAL_PORT_ADAPTERS,
+  UART_ADAPTERS,
   DUMMY_ADAPTER,
   VDEBUG_ADAPTER,
   JTAG_DPI_ADAPTER,
@@ -634,6 +638,7 @@ PROCESS_ADAPTERS([PARALLEL_PORT_ADAPTER], [true], [unused])
 PROCESS_ADAPTERS([LINUXSPIDEV_ADAPTER], ["x$is_linux" = "xyes" -a "x$ac_cv_header_linux_spi_spidev_h" = "xyes"],
                                         [Linux spidev])
 PROCESS_ADAPTERS([VDEBUG_ADAPTER], [true], [unused])
+PROCESS_ADAPTERS([UART_ADAPTERS], [true], [unused])
 PROCESS_ADAPTERS([JTAG_DPI_ADAPTER], [true], [unused])
 PROCESS_ADAPTERS([JTAG_VPI_ADAPTER], [true], [unused])
 PROCESS_ADAPTERS([RSHIM_ADAPTER], ["x$can_build_rshim" = "xyes"],
@@ -688,6 +693,7 @@ AS_IF([test "x$enable_stlink" != "xno" -o "x$enable_ti_icdi" != "xno" -o "x$enab
 	AM_CONDITIONAL([HLADAPTER], [false])
 ])
 AM_CONDITIONAL([HLADAPTER_STLINK], [test "x$enable_stlink" != "xno"])
+AM_CONDITIONAL([OC_UART], [test "x$build_oc_uart" != "xno"])
 AM_CONDITIONAL([HLADAPTER_ICDI], [test "x$enable_ti_icdi" != "xno"])
 AM_CONDITIONAL([HLADAPTER_NULINK], [test "x$enable_nulink" != "xno"])
 AM_CONDITIONAL([CMSIS_DAP_CORE],
@@ -842,6 +848,7 @@ m4_foreach([adapter_driver], [USB1_ADAPTERS,
 	REMOTE_BITBANG_ADAPTER,
 	LIBJAYLINK_ADAPTERS, XVC_ADAPTERS,
 	SERIAL_PORT_ADAPTERS,
+	UART_ADAPTERS,
 	PARALLEL_PORT_ADAPTER,
 	NETWORK_ADAPTERS,
 	LINUXSPIDEV_ADAPTER,

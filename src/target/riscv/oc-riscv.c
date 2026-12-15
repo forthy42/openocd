@@ -152,8 +152,6 @@ struct oc_riscv_common {
 
 #define TERMSPEED 4000000
 
-#define ADDRLEN(string) (uint8_t*)(string), strlen(string)
-
 static int check_read(FILE* file)
 {
 	int buffer, result;
