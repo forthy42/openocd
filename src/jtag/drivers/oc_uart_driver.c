@@ -23,7 +23,7 @@
 #include <sys/ioctl.h>
 #include <helper/fileio.h>
 
-static struct oc_uart_handle *oc_uart_adapter;
+struct oc_uart_handle *oc_uart_adapter;
 
 #define ERRCHECK(x) { int errcheck_retval=x; if(errcheck_retval!=ERROR_OK) return errcheck_retval; }
 
@@ -59,6 +59,13 @@ int oc_uart_id(uint8_t cmd)
 {
 	ERRCHECK(oc_uart_write_byte(cmd));
 	ERRCHECK(oc_uart_write_bytes(ADDRLEN("........")));
+	return ERROR_OK;
+}
+
+int oc_uart_instruction(uint8_t cmd, uint32_t inst)
+{
+	ERRCHECK(oc_uart_write_byte(cmd));
+	ERRCHECK(oc_uart_write_bytes((uint8_t *)&inst, 4));
 	return ERROR_OK;
 }
 
@@ -156,6 +163,16 @@ int oc_uart_read(unsigned int bytes)
 	return ERROR_OK;
 }
 
+int oc_uart_flush(void)
+{
+	int writeout = fwrite(oc_uart_adapter->dbgbuf, oc_uart_adapter->dbgindex, 1, oc_uart_adapter->uart);
+	if(writeout < 0)
+		return ERROR_FILEIO_OPERATION_FAILED;
+	oc_uart_adapter->dbgindex = 0;
+
+	return ERROR_OK;
+}
+
 static int check_read(FILE* file)
 {
 	int buffer, result;
@@ -218,6 +235,10 @@ static int oc_uart_speed(int speed)
 {
 	struct termios tbuf;
 
+	LOG_DEBUG("Try set speed to %d", speed);
+	if(speed <= 0 || speed > 4000000)
+		return ERROR_OK;
+
 	oc_uart_adapter->uart_speed = speed;
 	cfmakeraw(&tbuf);
 	tbuf.c_iflag |= CLOCAL;
@@ -234,14 +255,12 @@ static int oc_uart_speed(int speed)
 static int oc_uart_init(void)
 {
 	char uart_filename[64];
+
+	oc_uart_adapter = calloc(1, sizeof(struct oc_uart_handle));
+	oc_uart_adapter->uart_id = 1;
 	
 	snprintf(uart_filename, sizeof(uart_filename),
 		 "/dev/ttyUSB%d", oc_uart_adapter->uart_id);
-	oc_uart_adapter->dbgindex = 0;
-	oc_uart_adapter->readindex = 0;
-	oc_uart_adapter->readlimit = 0;
-	oc_uart_adapter->cores = 0;
-	oc_uart_adapter->selected_core = 0;
 	oc_uart_adapter->uart = fopen(uart_filename, "r+");
 	if(oc_uart_adapter->uart == NULL) {
 		LOG_DEBUG("Can't open UART %s", uart_filename);
@@ -270,11 +289,16 @@ static int oc_uart_reset(int req_trst, int req_srst)
 
 static int oc_uart_khz(int khz, int *jtag_speed)
 {
-	int retval = oc_uart_speed(khz * 1000);
-	if(retval == ERROR_OK) {
+	LOG_DEBUG("oc_uart_khz %d", khz);
+	if(khz == 0)
+		return ERROR_FAIL;
+
+	if(khz <= 4000)
 		*jtag_speed = khz * 1000;
-	}
-	return retval;
+	else
+		return ERROR_FAIL;
+
+	return ERROR_OK;
 }
 
 /** */

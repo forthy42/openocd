@@ -112,6 +112,7 @@ static struct transport oc_uart_transport = {
 static void oc_uart_constructor(void) __attribute__ ((constructor));
 static void oc_uart_constructor(void)
 {
+	LOG_DEBUG(__func__);
 	transport_register(&oc_uart_transport);
 }
 

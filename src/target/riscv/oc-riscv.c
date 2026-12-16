@@ -26,6 +26,7 @@
 #include <target/target_type.h>
 #include <target/register.h>
 #include <target/breakpoints.h>
+#include <jtag/oc_uart.h>
 
 static struct reg_cache *oc_riscv_build_reg_cache(struct target *target);
 static int oc_riscv_read_core_reg(struct target *target, unsigned int num);

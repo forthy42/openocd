@@ -1861,6 +1861,8 @@ int adapter_resets(int trst, int srst)
 		}
 		adapter_system_reset(srst);
 		return ERROR_OK;
+	} else if(transport_is_oc_uart()) {
+		return ERROR_OK;
 	}
 
 	if (trst == TRST_DEASSERT && srst == SRST_DEASSERT)
