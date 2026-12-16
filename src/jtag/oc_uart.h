@@ -23,20 +23,6 @@ typedef enum oc_uart_state {
     OC_UART_STATE_SELECTED,
 } oc_uart_state_t;
 
-struct oc_uart_handle {
-	oc_uart_state_t uart_configured;
-	uint32_t uart_id;
-	uint32_t uart_speed;
-	FILE * uart;
-        uint8_t dbgbuf[WRITEOUTSIZE];
-	uint8_t readbuf[WRITEOUTSIZE];
-	int dbgindex;
-	int readindex;
-	int readlimit;
-	int cores;
-	int selected_core; // selected core
-};
-
 struct oc_uart_driver {
 	/**
 	 * Write a status query into the buffer
@@ -120,6 +106,21 @@ struct oc_uart_driver {
 	int (*reset)();
 };
 
+struct oc_uart_handle {
+	struct oc_uart_driver *driver;
+	oc_uart_state_t uart_configured;
+	uint32_t uart_id;
+	uint32_t uart_speed;
+	FILE * uart;
+        uint8_t dbgbuf[WRITEOUTSIZE];
+	uint8_t readbuf[WRITEOUTSIZE];
+	int dbgindex;
+	int readindex;
+	int readlimit;
+	int cores;
+	int selected_core; // selected core
+};
+
 int oc_uart_status(uint8_t cmd);
 int oc_uart_instruction(uint8_t cmd, uint32_t inst);
 int oc_uart_enum_one(uint8_t cmd, uint16_t core);
@@ -128,7 +129,7 @@ int oc_uart_flush(void);
 int oc_uart_readnb(unsigned int * bytes);
 int oc_uart_read(unsigned int bytes);
 int oc_uart_parse_results(oc_uart_cb cb, void* ctx);
-int oc_uart_reset(void);
+int oc_uart_reset_driver(void);
 int oc_uart_id(uint8_t cmd);
 
 #endif /* OPENOCD_JTAG_OC_UART_H */

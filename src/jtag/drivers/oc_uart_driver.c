@@ -21,6 +21,7 @@
 #include <jtag/oc_uart.h>
 #include <termios.h>
 #include <sys/ioctl.h>
+#include <helper/fileio.h>
 
 static struct oc_uart_handle *oc_uart_adapter;
 
@@ -71,22 +72,59 @@ int oc_uart_enum_one(uint8_t cmd, uint16_t number)
 
 int oc_uart_parse_results(oc_uart_cb cb, void* ctx)
 {
-	int remaining=oc_uart_adapter->readlimit-oc_uart_adapter->readindex;
-	int cmd;
-	if(remaining > 0) {
+	int remaining, cmd, skip;
+	for(remaining = oc_uart_adapter->readlimit-oc_uart_adapter->readindex;
+	    remaining > 0;
+	    remaining -= skip) {
 		cmd=READBUF;
-		return cb(ctx, cmd, oc_uart_adapter->readbuf+oc_uart_adapter->readindex, remaining-1);
+		skip = cb(ctx, cmd, oc_uart_adapter->readbuf+oc_uart_adapter->readindex, remaining-1);
+		oc_uart_adapter->readindex += skip;
+		if(skip < 0) break;
+		remaining=oc_uart_adapter->readlimit-oc_uart_adapter->readindex;
 	}
 	return 0;
+}
+
+int id_cb(void * ctx, uint8_t cmd, uint8_t *data, int remaining)
+{
+	if((cmd=='I') && (remaining >= 8)) {
+		memcpy(ctx, data, 8);
+		return 8;
+	}
+	return -1;
+}
+
+#define REMAIN(x) if(remaining >= x) return x; else return -1;
+
+int reg_cb(void * ctx, uint8_t cmd, uint8_t *data, int remaining)
+{
+	switch(cmd) {
+	case 'X': if(remaining >= 4) {
+			memcpy(*(uint8_t**)ctx, data, 4);
+			*(uint8_t**)ctx += 4;
+			return 4;
+		} else {
+			return -1;
+		}
+	case 'E': REMAIN(4);
+	case '#':
+	case '!': REMAIN(2);
+	case '?':
+	case 'S':
+	case 'R':
+	case 'H': REMAIN(1);
+	case '@': return 0;
+	}
+	return -1;
 }
 
 int enum_cb(void * ctx, uint8_t cmd, uint8_t *data, int remaining)
 {
 	if((cmd=='!') && (remaining >= 2)) {
 		*(int*)ctx = data[0] + (data[1] << 8);
-		return ERROR_OK;
+		return 2;
 	}
-	return ERROR_FAIL;
+	return -1;
 }
 
 int oc_uart_enum_all()
@@ -103,6 +141,7 @@ int oc_uart_enum_all()
 			oc_uart_parse_results(enum_cb, &oc_uart_adapter->cores);
 		}
 	}
+	oc_uart_adapter->uart_configured = OC_UART_STATE_ENUMERATED;
 	return ERROR_OK;
 }
 
@@ -137,6 +176,15 @@ int oc_uart_readnb(unsigned int * bytes)
 	return oc_uart_read(readable);
 }
 
+int oc_uart_reset_driver(void)
+{
+	int fd = fileno(oc_uart_adapter->uart);
+	if(!tcsendbreak(fd, 0))
+		return ERROR_OK;
+	else
+		return ERROR_FILEIO_OPERATION_FAILED;
+}
+
 static const struct oc_uart_driver oc_uart_driver_ops = {
 	.status = oc_uart_status,
         .instruction = oc_uart_instruction,
@@ -146,7 +194,7 @@ static const struct oc_uart_driver oc_uart_driver_ops = {
         .readnb = oc_uart_readnb,
         .read = oc_uart_read,
         .parse_results = oc_uart_parse_results,
-        .reset = oc_uart_reset,
+        .reset = oc_uart_reset_driver,
 };
 
 /** */
@@ -166,6 +214,77 @@ static const struct command_registration oc_uart_command_handlers[] = {
 	COMMAND_REGISTRATION_DONE
 };
 
+static int oc_uart_speed(int speed)
+{
+	struct termios tbuf;
+
+	oc_uart_adapter->uart_speed = speed;
+	cfmakeraw(&tbuf);
+	tbuf.c_iflag |= CLOCAL;
+	cfsetispeed(&tbuf, speed);
+	cfsetospeed(&tbuf, speed);
+	int retval = tcsetattr(fileno(oc_uart_adapter->uart), 0, &tbuf);
+	LOG_DEBUG("Set speed to %d, returned %d", speed, retval);
+	if(!retval)
+		return ERROR_OK;
+	else
+		return ERROR_FILEIO_OPERATION_FAILED;
+}
+
+static int oc_uart_init(void)
+{
+	char uart_filename[64];
+	
+	snprintf(uart_filename, sizeof(uart_filename),
+		 "/dev/ttyUSB%d", oc_uart_adapter->uart_id);
+	oc_uart_adapter->dbgindex = 0;
+	oc_uart_adapter->readindex = 0;
+	oc_uart_adapter->readlimit = 0;
+	oc_uart_adapter->cores = 0;
+	oc_uart_adapter->selected_core = 0;
+	oc_uart_adapter->uart = fopen(uart_filename, "r+");
+	if(oc_uart_adapter->uart == NULL) {
+		LOG_DEBUG("Can't open UART %s", uart_filename);
+		return ERROR_FILEIO_NOT_FOUND;
+	}
+	LOG_DEBUG("Open UART %s=%d", uart_filename, fileno(oc_uart_adapter->uart));
+	ERRCHECK(oc_uart_speed(OC_UART_FREQ));
+	oc_uart_adapter->uart_configured = OC_UART_STATE_RESET;
+
+	return ERROR_OK;
+}
+static int oc_uart_quit(void)
+{
+	if(fclose(oc_uart_adapter->uart)) {
+		return ERROR_FILEIO_OPERATION_FAILED;
+	} else {
+		oc_uart_adapter->uart = 0;
+		return ERROR_OK;
+	}
+}
+
+static int oc_uart_reset(int req_trst, int req_srst)
+{
+	return req_trst ? oc_uart_adapter->driver->reset() : ERROR_OK;
+}
+
+static int oc_uart_khz(int khz, int *jtag_speed)
+{
+	int retval = oc_uart_speed(khz * 1000);
+	if(retval == ERROR_OK) {
+		*jtag_speed = khz * 1000;
+	}
+	return retval;
+}
+
+/** */
+static int oc_uart_speed_div(int speed, int *khz)
+{
+	*khz = speed / 1000;
+	if(*khz <= 0) *khz = 1;
+	return ERROR_OK;
+}
+
 struct adapter_driver oc_uart_adapter_driver = {
 	.name = "oc-uart",
 	.transport_ids = TRANSPORT_OC_UART,
@@ -178,8 +297,6 @@ struct adapter_driver oc_uart_adapter_driver = {
 	.speed = oc_uart_speed,
 	.khz = oc_uart_khz,
 	.speed_div = oc_uart_speed_div,
-	.config_trace = oc_uart_config_trace,
-	.poll_trace = oc_uart_trace_read,
 
 	.oc_uart_ops = &oc_uart_driver_ops,
 };
